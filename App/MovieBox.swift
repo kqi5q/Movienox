@@ -5,7 +5,7 @@ import AVKit
 
 struct Movie: Identifiable, Codable, Hashable {
     let tmdbID: Int
-    var id: String { "\(isTV ? "tv" : "movie")-\(tmdbID)" }
+    var id: String { "\(source)-\(isTV ? "tv" : "movie")-\(tmdbID)" }
     let title: String
     let overview: String
     let posterPath: String?
@@ -13,6 +13,9 @@ struct Movie: Identifiable, Codable, Hashable {
     let voteAverage: Double
     let releaseDate: String
     var isTV: Bool = false
+    var source: String = "tmdb"
+    var officialURL: String? = nil
+    var previewURL: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, name, overview, mediaType = "media_type"
@@ -21,7 +24,7 @@ struct Movie: Identifiable, Codable, Hashable {
         case voteAverage = "vote_average"
         case releaseDate = "release_date"
         case firstAirDate = "first_air_date"
-        case isTV
+        case isTV, source, officialURL, previewURL
     }
 
     init(from d: Decoder) throws {
@@ -35,8 +38,15 @@ struct Movie: Identifiable, Codable, Hashable {
         voteAverage = try c.decodeIfPresent(Double.self, forKey: .voteAverage) ?? 0
         releaseDate = try c.decodeIfPresent(String.self, forKey: .releaseDate)
             ?? c.decodeIfPresent(String.self, forKey: .firstAirDate) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? "tmdb"
+        officialURL = try c.decodeIfPresent(String.self, forKey: .officialURL)
+        previewURL = try c.decodeIfPresent(String.self, forKey: .previewURL)
         let mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType)
         isTV = try c.decodeIfPresent(Bool.self, forKey: .isTV) ?? (mediaType == "tv")
+    }
+
+    init(id: Int, title: String, overview: String, image: String?, date: String, isTV: Bool, source: String, officialURL: String?, previewURL: String?, score: Double = 0) {
+        tmdbID = id; self.title = title; self.overview = overview; posterPath = image; backdropPath = image; voteAverage = score; releaseDate = date; self.isTV = isTV; self.source = source; self.officialURL = officialURL; self.previewURL = previewURL
     }
 
     func encode(to e: Encoder) throws {
@@ -49,10 +59,13 @@ struct Movie: Identifiable, Codable, Hashable {
         try c.encode(voteAverage, forKey: .voteAverage)
         try c.encode(releaseDate, forKey: .releaseDate)
         try c.encode(isTV, forKey: .isTV)
+        try c.encode(source, forKey: .source)
+        try c.encodeIfPresent(officialURL, forKey: .officialURL)
+        try c.encodeIfPresent(previewURL, forKey: .previewURL)
     }
 
-    var posterURL: URL? { posterPath.flatMap { URL(string: "https://image.tmdb.org/t/p/w500\($0)") } }
-    var backdropURL: URL? { backdropPath.flatMap { URL(string: "https://image.tmdb.org/t/p/w780\($0)") } }
+    var posterURL: URL? { posterPath.flatMap { URL(string: source == "tmdb" ? "https://image.tmdb.org/t/p/w500\($0)" : $0) } }
+    var backdropURL: URL? { backdropPath.flatMap { URL(string: source == "tmdb" ? "https://image.tmdb.org/t/p/w780\($0)" : $0) } }
     var year: String { String(releaseDate.prefix(4)) }
 }
 
@@ -69,19 +82,12 @@ struct Shelf: Identifiable {
     var query: [String: String] = [:]
 
     static let all: [Shelf] = [
-        Shelf(title: "🔥 رائج هذا الأسبوع", path: "trending/movie/week"),
-        Shelf(title: "🎬 أفلام شائعة", path: "movie/popular"),
-        Shelf(title: "⭐ الأعلى تقييماً", path: "movie/top_rated"),
-        Shelf(title: "🆕 قريباً", path: "movie/upcoming"),
-        Shelf(title: "📺 مسلسلات شائعة", path: "tv/popular", isTV: true),
-        Shelf(title: "🏆 أفضل المسلسلات", path: "tv/top_rated", isTV: true),
-        Shelf(title: "💥 أكشن", path: "discover/movie", query: ["with_genres": "28"]),
-        Shelf(title: "😂 كوميدي", path: "discover/movie", query: ["with_genres": "35"]),
-        Shelf(title: "👻 رعب", path: "discover/movie", query: ["with_genres": "27"]),
-        Shelf(title: "🚀 خيال علمي", path: "discover/movie", query: ["with_genres": "878"]),
-        Shelf(title: "أنمي أفلام", path: "discover/movie", query: ["with_genres": "16", "with_original_language": "ja"]),
-        Shelf(title: "أنمي مسلسلات", path: "discover/tv", isTV: true, query: ["with_genres": "16", "with_original_language": "ja"]),
-        Shelf(title: "Midnight — رعب وغموض", path: "discover/movie", query: ["with_genres": "27|9648", "include_adult": "false"]),
+        Shelf(title: "أفلام مختارة", path: "movie/popular"),
+        Shelf(title: "أكشن", path: "discover/movie", query: ["with_genres": "28"]),
+        Shelf(title: "خيال علمي", path: "discover/movie", query: ["with_genres": "878"]),
+        Shelf(title: "مسلسلات", path: "tv/popular", isTV: true),
+        Shelf(title: "أنمي", path: "discover/tv", isTV: true, query: ["with_original_language": "ja", "with_genres": "16"]),
+        Shelf(title: "Midnight", path: "discover/movie", query: ["midnight": "true"])
     ]
 }
 
@@ -93,6 +99,9 @@ enum TMDB {
     static let language = "ar-SA"
 
     static func fetch(_ path: String, query: [String: String] = [:], isTV: Bool = false) async throws -> [Movie] {
+        if apiKey.isEmpty || query["midnight"] == "true" {
+            return try await PublicCatalog.fetch(path: path, query: query, isTV: isTV)
+        }
         var comps = URLComponents(string: "\(base)/\(path)")!
         var items = [
             URLQueryItem(name: "api_key", value: apiKey),
@@ -116,6 +125,7 @@ enum TMDB {
     }
 
     static func trailerKey(for movie: Movie) async -> String? {
+        guard movie.source == "tmdb", !apiKey.isEmpty else { return nil }
         let kind = movie.isTV ? "tv" : "movie"
         var comps = URLComponents(string: "\(base)/\(kind)/\(movie.tmdbID)/videos")!
         comps.queryItems = [URLQueryItem(name: "api_key", value: apiKey)]
@@ -125,6 +135,7 @@ enum TMDB {
     }
 
     static func similar(to movie: Movie) async -> [Movie] {
+        guard movie.source == "tmdb", !apiKey.isEmpty else { return [] }
         let kind = movie.isTV ? "tv" : "movie"
         return (try? await fetch("\(kind)/\(movie.tmdbID)/similar", isTV: movie.isTV)) ?? []
     }
@@ -165,7 +176,7 @@ final class HomeViewModel: ObservableObject {
         loading = true
         error = nil
         await withTaskGroup(of: (UUID, [Movie]).self) { group in
-            for shelf in Shelf.all {
+            for shelf in Shelf.all where shelf.title != "Midnight" {
                 group.addTask {
                     let r = (try? await TMDB.fetch(shelf.path, query: shelf.query, isTV: shelf.isTV)) ?? []
                     return (shelf.id, r)
@@ -175,7 +186,7 @@ final class HomeViewModel: ObservableObject {
         }
         hero = rows[Shelf.all[0].id]?.first(where: { $0.backdropPath != nil })
         if rows.values.allSatisfy({ $0.isEmpty }) {
-            error = "تعذر تحميل البيانات. تأكد من مفتاح TMDB والاتصال بالإنترنت."
+            error = "تعذر تحميل المكتبة. تحقق من الإنترنت واسحب للتحديث."
         }
         loading = false
     }
@@ -249,7 +260,7 @@ struct HomeView: View {
             LazyVStack(alignment: .leading, spacing: 24) {
                 if let hero = vm.hero { HeroView(movie: hero) }
 
-                ForEach(Shelf.all) { shelf in
+                ForEach(Shelf.all.filter { $0.title != "Midnight" }) { shelf in
                     if let movies = vm.rows[shelf.id], !movies.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(shelf.title).font(.title3.bold()).padding(.horizontal)
@@ -269,7 +280,7 @@ struct HomeView: View {
             .padding(.bottom, 30)
         }
         .overlay {
-            if vm.loading && vm.rows.isEmpty { ProgressView().scaleEffect(1.4) }
+            if vm.loading && vm.rows.values.allSatisfy({ $0.isEmpty }) { ProgressView().scaleEffect(1.4) }
             if let e = vm.error {
                 Text(e).multilineTextAlignment(.center).padding().foregroundStyle(.secondary)
             }
@@ -391,7 +402,7 @@ struct DetailView: View {
                             } label: {
                                 Label("التريلر", systemImage: "play.fill").frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.borderedProminent).tint(.purple)
+                            .buttonStyle(.borderedProminent).tint(.green)
                         }
                         Button { favs.toggle(movie) } label: {
                             Label(favs.contains(movie) ? "في المفضلة" : "أضف للمفضلة",
@@ -401,9 +412,11 @@ struct DetailView: View {
                         .buttonStyle(.bordered)
                     }
 
-                    if let url = URL(string: "https://www.themoviedb.org/\(movie.isTV ? "tv" : "movie")/\(movie.tmdbID)/watch") {
+                    if let url = URL(string: movie.officialURL ?? "https://www.themoviedb.org/\(movie.isTV ? "tv" : "movie")/\(movie.tmdbID)/watch") {
                         Link(destination: url) { Label("خيارات المشاهدة الرسمية", systemImage: "play.tv") }
                     }
+                    if let address = movie.previewURL, let url = URL(string: address) { Link(destination: url) { Label("معاينة رسمية", systemImage: "play.rectangle") } }
+                    if movie.source == "apple" { Text("Artwork and previews provided courtesy of iTunes").font(.caption2) }
                     Text("التطبيق يعرض المعلومات والتريلر؛ لا يوفر نسخة كاملة من هذا العنوان.").font(.caption).foregroundColor(.secondary)
                     Text(movie.overview.isEmpty ? "لا يوجد وصف متاح." : movie.overview)
                         .font(.body).foregroundStyle(.secondary)
@@ -450,13 +463,16 @@ struct RootTabs: View {
             NavigationView { SearchView() }.navigationViewStyle(.stack).tabItem { Label("بحث", systemImage: "magnifyingglass") }
             NavigationView { FavoritesView() }.navigationViewStyle(.stack).tabItem { Label("المفضلة", systemImage: "heart.fill") }
             NavigationView { SettingsView() }.navigationViewStyle(.stack).tabItem { Label("المزيد", systemImage: "gearshape") }
-        }.tint(.purple)
+        }.tint(.green)
     }
 }
 struct CatalogView: View {
     var body: some View {
         List {
-            ForEach(Shelf.all) { shelf in NavigationLink(shelf.title, destination: ShelfView(shelf: shelf)) }
+            ForEach(Shelf.all) { shelf in
+                if shelf.title == "Midnight" { NavigationLink("Midnight • 18+", destination: MidnightView(shelf: shelf)) }
+                else { NavigationLink(shelf.title, destination: ShelfView(shelf: shelf)) }
+            }
         }.navigationTitle("الأقسام")
     }
 }
@@ -472,7 +488,7 @@ struct ShelfView: View {
             }.padding()
         }.navigationTitle(shelf.title).task {
             do { movies = try await TMDB.fetch(shelf.path, query: shelf.query, isTV: shelf.isTV); message = "لا توجد نتائج" }
-            catch { message = "تعذر التحميل. تحقق من مفتاح TMDB والاتصال." }
+            catch { message = "تعذر التحميل. تحقق من الإنترنت ثم أعد المحاولة." }
         }
     }
 }
@@ -487,7 +503,7 @@ struct SettingsView: View {
             Section(header: Text("مكتبة TMDB")) {
                 SecureField("API key v3", text: $draft).autocapitalization(.none).disableAutocorrection(true)
                 Button("حفظ المفتاح") { key = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-                Text(key.isEmpty ? "لم يضف مفتاح بعد" : "تم حفظ مفتاح على الجهاز")
+                Text(key.isEmpty ? "المكتبة المجانية تعمل دون مفتاح" : "تم حفظ مفتاح على الجهاز")
                 Link("الحصول على مفتاح TMDB", destination: URL(string: "https://www.themoviedb.org/settings/api")!)
                 Text("This product uses the TMDB API but is not endorsed or certified by TMDB.").font(.caption)
             }
@@ -501,5 +517,61 @@ struct SettingsView: View {
                 if let player = player { VideoPlayer(player: player).frame(height: 230) }
             }
         }.navigationTitle("الإعدادات").onAppear { draft = key }.onDisappear { player?.pause() }
+    }
+}
+
+struct MidnightView: View {
+    let shelf: Shelf
+    @State private var allowed = false
+    var body: some View {
+        if allowed { ShelfView(shelf: shelf) }
+        else {
+            VStack(spacing: 20) {
+                Image(systemName: "moon.stars.fill").font(.system(size: 50)).foregroundColor(.green)
+                Text("Midnight • 18+").font(.largeTitle.bold())
+                Text("قسم للأفلام السينمائية ذات التصنيف العمري المرتفع. لا يتضمن مصادر إباحية أو بثاً غير مرخص.").multilineTextAlignment(.center)
+                Button("عمري 18 عاماً أو أكثر") { allowed = true }.buttonStyle(.borderedProminent)
+            }.padding().navigationTitle("Midnight")
+        }
+    }
+}
+
+enum PublicCatalog {
+    struct ApplePage: Decodable { let results: [AppleItem] }
+    struct AppleItem: Decodable {
+        let trackId: Int?; let collectionId: Int?; let trackName: String?; let collectionName: String?
+        let longDescription: String?; let shortDescription: String?; let artworkUrl100: String?
+        let releaseDate: String?; let trackViewUrl: String?; let collectionViewUrl: String?
+        let previewUrl: String?; let contentAdvisoryRating: String?
+    }
+    struct AnimePage: Decodable { let data: [AnimeItem] }
+    struct AnimeItem: Decodable {
+        struct Images: Decodable { struct JPG: Decodable { let large_image_url: String?; let image_url: String? }; let jpg: JPG }
+        let mal_id: Int; let title: String; let synopsis: String?; let images: Images; let year: Int?; let score: Double?; let url: String; let rating: String?
+    }
+    static func request<T: Decodable>(_ address: String, _ items: [URLQueryItem], as type: T.Type) async throws -> T {
+        var c = URLComponents(string: address)!; c.queryItems = items
+        let (data, response) = try await URLSession.shared.data(from: c.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(type, from: data)
+    }
+    static func fetch(path: String, query: [String:String], isTV: Bool) async throws -> [Movie] {
+        if query["with_original_language"] == "ja" {
+            let page = try await request("https://api.jikan.moe/v4/top/anime", [.init(name: "sfw", value: "true"), .init(name: "limit", value: "25")], as: AnimePage.self)
+            return page.data.filter { $0.rating?.hasPrefix("Rx") != true && $0.rating?.hasPrefix("R+") != true }.map { a in
+                Movie(id: a.mal_id, title: a.title, overview: a.synopsis ?? "", image: a.images.jpg.large_image_url ?? a.images.jpg.image_url, date: a.year.map { String($0) } ?? "", isTV: true, source: "jikan", officialURL: a.url, previewURL: nil, score: a.score ?? 0)
+            }
+        }
+        let midnight = query["midnight"] == "true"
+        let term = query["query"] ?? (midnight ? "thriller" : (isTV ? "drama" : (query["with_genres"] == "28" ? "action" : query["with_genres"] == "878" ? "science fiction" : "adventure")))
+        let page = try await request("https://itunes.apple.com/search", [.init(name: "term", value: term), .init(name: "country", value: "US"), .init(name: "media", value: isTV ? "tvShow" : "movie"), .init(name: "entity", value: isTV ? "tvSeason" : "movie"), .init(name: "limit", value: "50"), .init(name: "explicit", value: midnight ? "Yes" : "No")], as: ApplePage.self)
+        var seen = Set<Int>()
+        return page.results.compactMap { a in
+            let rating = a.contentAdvisoryRating ?? ""
+            if midnight && !["R", "NC-17", "18+"].contains(rating) { return nil }
+            if !midnight && ["NC-17", "18+"].contains(rating) { return nil }
+            guard let id = a.trackId ?? a.collectionId, seen.insert(id).inserted, let title = a.trackName ?? a.collectionName, let image = a.artworkUrl100 else { return nil }
+            return Movie(id: id, title: title, overview: a.longDescription ?? a.shortDescription ?? "", image: image, date: a.releaseDate ?? "", isTV: isTV, source: "apple", officialURL: a.trackViewUrl ?? a.collectionViewUrl, previewURL: a.previewUrl)
+        }
     }
 }
